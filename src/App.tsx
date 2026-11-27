@@ -300,14 +300,18 @@ function App() {
       ...hostel,
       menuByDay: { ...hostel.menuByDay, [day]: { ...(hostel.menuByDay[day] ?? emptyDay()), [meal]: value } },
     }));
-    if (isSupabaseConfigured && activeHostel) {
-      setSaveState("saving");
-      void saveMenuItem(activeHostel.id, day, meal, value)
-        .then(() => setSaveState("saved"))
-        .catch((error: unknown) => {
-          setSaveState("error");
-          setCloudError(error instanceof Error ? error.message : "Menu item could not be saved.");
-        });
+  }
+
+  async function persistMenuItem(day: string, meal: MealKey, value: string) {
+    if (!isSupabaseConfigured || !activeHostel) return;
+    setSaveState("saving");
+    try {
+      await saveMenuItem(activeHostel.id, day, meal, value);
+      setSaveState("saved");
+      setCloudError("");
+    } catch (error) {
+      setSaveState("error");
+      setCloudError(error instanceof Error ? error.message : "Menu item could not be saved.");
     }
   }
 
@@ -646,7 +650,7 @@ function App() {
                     {MEALS.map(({ key, label, icon: Icon, hint }) => (
                       <div className="day-meal-row" key={key}>
                         <span className="day-meal-icon"><Icon size={18} /></span>
-                        <div className="day-meal-content"><strong>{label}</strong>{adminMode ? <textarea value={selectedMenu[key]} onChange={(event) => updateMenu(selectedDay, key, event.target.value)} placeholder={`Add ${label.toLowerCase()} items (e.g. poha, tea…)`} rows={2} /> : <p>{selectedMenu[key] || <span className="muted-text">{hint} · Menu details not added yet</span>}</p>}</div>
+                        <div className="day-meal-content"><strong>{label}</strong>{adminMode ? <textarea value={selectedMenu[key]} onChange={(event) => updateMenu(selectedDay, key, event.target.value)} onBlur={(event) => void persistMenuItem(selectedDay, key, event.currentTarget.value)} placeholder={`Add ${label.toLowerCase()} items (e.g. poha, tea…)`} rows={2} /> : <p>{selectedMenu[key] || <span className="muted-text">{hint} · Menu details not added yet</span>}</p>}</div>
                       </div>
                     ))}
                   </div>
