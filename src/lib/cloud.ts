@@ -250,5 +250,23 @@ export async function addCloudHostel(name: string): Promise<{ id: string; name: 
     created_by: user.id,
   }).select("id,name").single();
   if (error) throw error;
+
+  const defaultSlots: Array<{ schedule_type: ScheduleKind; meal_type: MealKey; start_time: string; end_time: string }> = [
+    { schedule_type: "normal", meal_type: "breakfast", start_time: "07:30", end_time: "09:00" },
+    { schedule_type: "normal", meal_type: "lunch", start_time: "12:30", end_time: "14:00" },
+    { schedule_type: "normal", meal_type: "snacks", start_time: "16:30", end_time: "17:30" },
+    { schedule_type: "normal", meal_type: "dinner", start_time: "19:30", end_time: "21:00" },
+    { schedule_type: "holiday", meal_type: "breakfast", start_time: "08:00", end_time: "09:30" },
+    { schedule_type: "holiday", meal_type: "lunch", start_time: "13:00", end_time: "14:30" },
+    { schedule_type: "holiday", meal_type: "snacks", start_time: "17:00", end_time: "18:00" },
+    { schedule_type: "holiday", meal_type: "dinner", start_time: "20:00", end_time: "21:30" },
+  ];
+  const { error: timingsError } = await client.from("mess_timings").insert(
+    defaultSlots.map((slot) => ({ ...slot, hostel_id: data.id, updated_by: user.id }))
+  );
+  if (timingsError) {
+    await client.from("hostels").delete().eq("id", data.id);
+    throw timingsError;
+  }
   return data;
 }
