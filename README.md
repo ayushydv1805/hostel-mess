@@ -1,18 +1,17 @@
 # MessMate — Hostel Mess App
 
-A responsive hostel mess companion for students and mess admins.
+A responsive hostel mess companion for students and mess admins, built with React, Vite and Supabase.
 
-## Phase 1 features
+## Features
 
-- Today's meal overview and serving status.
-- Day-wise weekly menu with breakfast, lunch, evening snacks and dinner.
-- Upload and display the original weekly menu poster without resizing or recompressing the file.
+- Today's meal overview and current/next meal serving status.
+- Monday–Sunday menu with breakfast, lunch, evening snacks and dinner.
+- Original weekly menu poster uploads stored as the original file in Supabase Storage.
 - Separate normal-day and holiday/Sunday schedules.
-- Editable serving hours.
-- Hostel selector and the ability to add separate hostel locations.
-- Notices and announcements.
-- Responsive layouts for desktop and mobile.
-- Local persistence using IndexedDB, including the uploaded image.
+- Secure admin sign-in (email/password) and database-enforced admin permissions.
+- Hostel-wise menus, timings and notices.
+- Real-time updates across students' devices.
+- Public read-only student experience; writes are restricted by Supabase Row Level Security.
 
 ## Run locally
 
@@ -21,21 +20,29 @@ npm install
 npm run dev
 ```
 
-Create a production build:
+Set these environment variables in `.env.local`:
 
-```bash
-npm run build
-npm run preview
+```env
+VITE_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
 ```
 
-## Important Phase 1 limitation
+Do not put a Supabase service-role or secret key in the frontend.
 
-This version stores data in the current browser using IndexedDB. It is useful for UI review and local testing, but changes do **not** synchronize between different students' devices. The Admin tools are a local prototype and are not protected by authentication.
+## Supabase setup
 
-Before using this for a real hostel, connect a shared backend (for example Supabase) for:
-- secure admin login and role-based access;
-- shared menu, timing, hostel and notice data;
-- cloud image storage with original file bytes;
-- real-time updates for students across devices.
+1. Create a Supabase project in the same region as most users (Asia South / Mumbai is the preferred region).
+2. Run `supabase/migrations/202611280001_messmate_schema.sql` in the Supabase SQL Editor.
+3. Copy the project URL and publishable key into `.env.local` and the Vercel Production, Preview and Development environments.
+4. Follow [First mess admin setup](docs/ADMIN_SETUP.md) to create an Auth user and grant the `mess_admins` role.
+5. Confirm the seeded Main Hostel schedule matches the real timetable, then upload the actual weekly menu poster.
 
-Default timings are sample values. An admin should replace them with the hostel's actual schedule before publishing.
+## Deploy on Vercel
+
+The GitHub repository is connected to the Vercel `hostel-mess` project. Vercel builds with `npm run build` and publishes `dist`. Configure the two Vite Supabase environment variables in the Vercel project before sharing the site.
+
+## Data security
+
+All exposed tables have Row Level Security enabled. Students can read active hostels, menus, timings and active notices. Only signed-in users listed in `public.mess_admins` can create or edit mess data. The Storage bucket is public-read for published menu posters; uploads and object management are limited to authorized admins.
+
+Default Main Hostel times are sample values and must be confirmed before use.
