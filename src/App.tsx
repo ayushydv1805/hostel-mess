@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
@@ -10,7 +10,6 @@ import {
   Coffee,
   ImagePlus,
   MapPin,
-  Menu,
   Moon,
   Plus,
   Save,
@@ -184,12 +183,7 @@ function App() {
   const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
   const servingNow = currentSlots.find((slot) => nowMinutes >= minutesOf(slot.start) && nowMinutes <= minutesOf(slot.end));
   const nextMeal = currentSlots.find((slot) => minutesOf(slot.start) > nowMinutes);
-  const mealProgress = useMemo(() => {
-    if (!servingNow) return 0;
-    const start = minutesOf(servingNow.start);
-    const end = minutesOf(servingNow.end);
-    return Math.max(0, Math.min(100, ((nowMinutes - start) / Math.max(end - start, 1)) * 100));
-  }, [servingNow, nowMinutes]);
+
 
   function updateActiveHostel(updater: (hostel: Hostel) => Hostel) {
     setData((current) => ({
