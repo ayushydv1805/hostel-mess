@@ -1,4 +1,20 @@
 import { useEffect, useRef, useState } from "react";
+import type { User } from "@supabase/supabase-js";
+import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import {
+  addCloudHostel,
+  addCloudNotice,
+  isMessAdmin,
+  loadCloudHostels,
+  removeCloudNotice,
+  saveMenuItem,
+  saveTiming,
+  signInAdmin,
+  signOutAdmin,
+  uploadWeeklyMenu,
+  type CloudHostel,
+  type Notice,
+} from "./lib/cloud";
 import {
   AlertCircle,
   ArrowRight,
@@ -26,15 +42,7 @@ type TabKey = "today" | "weekly" | "timings" | "updates";
 
 type MenuDay = Record<MealKey, string>;
 type TimeSlot = { key: MealKey; label: string; start: string; end: string };
-type Hostel = {
-  id: string;
-  name: string;
-  menuImage: Blob | null;
-  menuImageName: string;
-  menuByDay: Record<string, MenuDay>;
-  timings: Record<ScheduleKind, TimeSlot[]>;
-  notices: string[];
-};
+type Hostel = CloudHostel & { menuImage: Blob | null };
 type AppData = { hostels: Hostel[]; activeHostelId: string };
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -62,6 +70,7 @@ function makeDefaultData(): AppData {
       id: "main-hostel",
       name: "Main Hostel",
       menuImage: null,
+      menuImageUrl: null,
       menuImageName: "",
       menuByDay,
       timings: { normal: defaultSlots(), holiday: defaultSlots().map((slot) => ({ ...slot, start: slot.key === "breakfast" ? "08:00" : slot.key === "lunch" ? "13:00" : slot.key === "snacks" ? "17:00" : "20:00", end: slot.key === "breakfast" ? "09:30" : slot.key === "lunch" ? "14:30" : slot.key === "snacks" ? "18:00" : "21:30" })) },
@@ -128,7 +137,14 @@ function App() {
   const [data, setData] = useState<AppData>(makeDefaultData);
   const [loaded, setLoaded] = useState(false);
   const [tab, setTab] = useState<TabKey>("today");
-  const [adminMode, setAdminMode] = useState(false);
+  const [adminUser, setAdminUser] = useState<User | null>(null);
+  const [adminAllowed, setAdminAllowed] = useState(false);
+  const [showLogin, setShowLogin] = useState(false);
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [authLoading, setAuthLoading] = useState(false);
+  const [cloudError, setCloudError] = useState("");
   const [scheduleKind, setScheduleKind] = useState<ScheduleKind>("normal");
   const [selectedDay, setSelectedDay] = useState(getDayName());
   const [imageUrl, setImageUrl] = useState("");
@@ -137,29 +153,89 @@ function App() {
   const [noticeDraft, setNoticeDraft] = useState("");
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
   const fileInput = useRef<HTMLInputElement>(null);
+  const adminMode = Boolean(isSupabaseConfigured && adminUser && adminAllowed);
 
   const activeHostel = data.hostels.find((hostel) => hostel.id === data.activeHostelId) ?? data.hostels[0];
   const today = getDayName();
   const todayDate = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long" }).format(new Date());
 
+  function applyCloudRows(rows: CloudHostel[]) {
+    const hostels = rows.map((hostel) => ({ ...hostel, menuImage: null }));
+    setData((current) => ({
+      hostels,
+      activeHostelId: hostels.some((hostel) => hostel.id === current.activeHostelId)
+        ? current.activeHostelId
+        : (hostels[0]?.id ?? ""),
+    }));
+  }
+
   useEffect(() => {
     let cancelled = false;
-    readSavedData()
-      .then((saved) => {
-        if (!cancelled && saved?.hostels?.length) {
-          setData(saved);
-          if (!saved.hostels.some((hostel) => hostel.id === saved.activeHostelId)) {
-            setData({ ...saved, activeHostelId: saved.hostels[0].id });
+    async function loadInitialData() {
+      try {
+        if (isSupabaseConfigured) {
+          const rows = await loadCloudHostels();
+          if (!cancelled) {
+            applyCloudRows(rows);
+            setSaveState("saved");
+          }
+        } else {
+          const saved = await readSavedData();
+          if (!cancelled && saved?.hostels?.length) {
+            const legacy = saved.hostels as unknown as Array<Hostel & { notices: Array<Notice | string> }>;
+            const normalized: AppData = {
+              ...saved,
+              hostels: legacy.map((hostel) => ({
+                ...hostel,
+                menuImageUrl: hostel.menuImageUrl ?? null,
+                notices: (hostel.notices ?? []).map((notice, index) =>
+                  typeof notice === "string" ? { id: `local-${index}-${notice.slice(0, 10)}`, message: notice } : notice
+                ),
+              })),
+            };
+            setData({
+              ...normalized,
+              activeHostelId: normalized.hostels.some((hostel) => hostel.id === normalized.activeHostelId)
+                ? normalized.activeHostelId
+                : normalized.hostels[0].id,
+            });
           }
         }
-      })
-      .catch(() => setSaveState("error"))
-      .finally(() => { if (!cancelled) setLoaded(true); });
+      } catch (error) {
+        if (!cancelled) {
+          setSaveState("error");
+          setCloudError(error instanceof Error ? error.message : "Could not load mess data.");
+        }
+      } finally {
+        if (!cancelled) setLoaded(true);
+      }
+    }
+    void loadInitialData();
     return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
-    if (!loaded) return;
+    if (!supabase) return;
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      const user = session?.user ?? null;
+      setAdminUser(user);
+      setAdminAllowed(false);
+      if (user) {
+        window.setTimeout(() => {
+          void isMessAdmin(user.id)
+            .then((allowed) => {
+              setAdminAllowed(allowed);
+              if (!allowed) setLoginError("This account is not on the mess admin list.");
+            })
+            .catch((error: unknown) => setLoginError(error instanceof Error ? error.message : "Could not verify admin access."));
+        }, 0);
+      }
+    });
+    return () => authListener.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!loaded || isSupabaseConfigured || data.hostels.length === 0) return;
     setSaveState("saving");
     const timeout = window.setTimeout(() => {
       saveData(data).then(() => setSaveState("saved")).catch(() => setSaveState("error"));
@@ -168,14 +244,40 @@ function App() {
   }, [data, loaded]);
 
   useEffect(() => {
-    if (!activeHostel?.menuImage) {
+    if (!supabase || !loaded) return;
+    const reload = () => {
+      void loadCloudHostels()
+        .then(applyCloudRows)
+        .catch((error: unknown) => setCloudError(error instanceof Error ? error.message : "Live update failed."));
+    };
+    const channel = supabase
+      .channel("messmate-live-updates")
+      .on("postgres_changes", { event: "*", schema: "public", table: "hostels" }, reload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "weekly_menus" }, reload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "menu_items" }, reload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "mess_timings" }, reload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "notices" }, reload)
+      .subscribe();
+    return () => { void supabase.removeChannel(channel); };
+  }, [loaded]);
+
+  useEffect(() => {
+    if (!activeHostel) {
+      setImageUrl("");
+      return;
+    }
+    if (activeHostel.menuImageUrl) {
+      setImageUrl(activeHostel.menuImageUrl);
+      return;
+    }
+    if (!activeHostel.menuImage) {
       setImageUrl("");
       return;
     }
     const url = URL.createObjectURL(activeHostel.menuImage);
     setImageUrl(url);
     return () => URL.revokeObjectURL(url);
-  }, [activeHostel?.menuImage]);
+  }, [activeHostel?.menuImage, activeHostel?.menuImageUrl]);
 
   const selectedMenu = activeHostel?.menuByDay?.[selectedDay] ?? emptyDay();
   const todayMenu = activeHostel?.menuByDay?.[today] ?? emptyDay();
@@ -197,6 +299,15 @@ function App() {
       ...hostel,
       menuByDay: { ...hostel.menuByDay, [day]: { ...(hostel.menuByDay[day] ?? emptyDay()), [meal]: value } },
     }));
+    if (isSupabaseConfigured && activeHostel) {
+      setSaveState("saving");
+      void saveMenuItem(activeHostel.id, day, meal, value)
+        .then(() => setSaveState("saved"))
+        .catch((error: unknown) => {
+          setSaveState("error");
+          setCloudError(error instanceof Error ? error.message : "Menu item could not be saved.");
+        });
+    }
   }
 
   function updateTime(meal: MealKey, field: "start" | "end", value: string) {
@@ -207,6 +318,22 @@ function App() {
         [scheduleKind]: hostel.timings[scheduleKind].map((slot) => slot.key === meal ? { ...slot, [field]: value } : slot),
       },
     }));
+    if (isSupabaseConfigured && activeHostel) {
+      const slot = activeHostel.timings[scheduleKind].find((item) => item.key === meal);
+      if (slot) {
+        const start = field === "start" ? value : slot.start;
+        const end = field === "end" ? value : slot.end;
+        if (start && end && start < end) {
+          setSaveState("saving");
+          void saveTiming(activeHostel.id, scheduleKind, meal, start, end)
+            .then(() => setSaveState("saved"))
+            .catch((error: unknown) => {
+              setSaveState("error");
+              setCloudError(error instanceof Error ? error.message : "Mess timing could not be saved.");
+            });
+        }
+      }
+    }
   }
 
   async function handleImageUpload(file?: File) {
@@ -219,35 +346,123 @@ function App() {
       window.alert("Please choose an image smaller than 12 MB.");
       return;
     }
-    const unchangedImage = new Blob([await file.arrayBuffer()], { type: file.type });
-    updateActiveHostel((hostel) => ({ ...hostel, menuImage: unchangedImage, menuImageName: file.name }));
-    setTab("weekly");
+    try {
+      const unchangedImage = new Blob([await file.arrayBuffer()], { type: file.type });
+      let remoteUrl: string | null = null;
+      if (isSupabaseConfigured && activeHostel) {
+        setSaveState("saving");
+        remoteUrl = await uploadWeeklyMenu(activeHostel.id, file);
+      }
+      updateActiveHostel((hostel) => ({
+        ...hostel,
+        menuImage: unchangedImage,
+        menuImageUrl: remoteUrl ?? hostel.menuImageUrl,
+        menuImageName: file.name,
+      }));
+      setSaveState("saved");
+      setCloudError("");
+      setTab("weekly");
+    } catch (error) {
+      setSaveState("error");
+      setCloudError(error instanceof Error ? error.message : "The menu image could not be uploaded.");
+    }
   }
 
-  function addNotice() {
+  async function addNotice() {
     const message = noticeDraft.trim();
-    if (!message) return;
-    updateActiveHostel((hostel) => ({ ...hostel, notices: [message, ...hostel.notices] }));
-    setNoticeDraft("");
+    if (!message || !activeHostel) return;
+    try {
+      let notice: Notice;
+      if (isSupabaseConfigured) {
+        notice = await addCloudNotice(activeHostel.id, message);
+      } else {
+        notice = { id: `local-${Date.now()}`, message };
+      }
+      updateActiveHostel((hostel) => ({ ...hostel, notices: [notice, ...hostel.notices] }));
+      setNoticeDraft("");
+      setSaveState("saved");
+    } catch (error) {
+      setSaveState("error");
+      setCloudError(error instanceof Error ? error.message : "Announcement could not be posted.");
+    }
   }
 
-  function addHostel() {
+  async function removeNotice(notice: Notice) {
+    try {
+      if (isSupabaseConfigured) await removeCloudNotice(notice.id);
+      updateActiveHostel((hostel) => ({ ...hostel, notices: hostel.notices.filter((item) => item.id !== notice.id) }));
+      setSaveState("saved");
+    } catch (error) {
+      setSaveState("error");
+      setCloudError(error instanceof Error ? error.message : "Announcement could not be removed.");
+    }
+  }
+
+  async function addHostel() {
     const name = hostelNameDraft.trim();
     if (!name) return;
-    const menuByDay = Object.fromEntries(DAYS.map((day) => [day, emptyDay()])) as Record<string, MenuDay>;
-    const newHostel: Hostel = {
-      id: `hostel-${Date.now()}`,
-      name,
-      menuImage: null,
-      menuImageName: "",
-      menuByDay,
-      timings: { normal: defaultSlots(), holiday: defaultSlots() },
-      notices: [],
-    };
-    setData((current) => ({ hostels: [...current.hostels, newHostel], activeHostelId: newHostel.id }));
-    setHostelNameDraft("");
-    setShowAddHostel(false);
-    setTab("today");
+    try {
+      if (isSupabaseConfigured) {
+        setSaveState("saving");
+        const created = await addCloudHostel(name);
+        const rows = await loadCloudHostels();
+        applyCloudRows(rows);
+        setData((current) => ({ ...current, activeHostelId: created.id }));
+      } else {
+        const menuByDay = Object.fromEntries(DAYS.map((day) => [day, emptyDay()])) as Record<string, MenuDay>;
+        const newHostel: Hostel = {
+          id: `hostel-${Date.now()}`,
+          name,
+          menuImage: null,
+          menuImageUrl: null,
+          menuImageName: "",
+          menuByDay,
+          timings: { normal: defaultSlots(), holiday: defaultSlots() },
+          notices: [],
+        };
+        setData((current) => ({ hostels: [...current.hostels, newHostel], activeHostelId: newHostel.id }));
+      }
+      setSaveState("saved");
+      setCloudError("");
+      setHostelNameDraft("");
+      setShowAddHostel(false);
+      setTab("today");
+    } catch (error) {
+      setSaveState("error");
+      setCloudError(error instanceof Error ? error.message : "Hostel could not be added.");
+    }
+  }
+
+  async function handleLogin(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAuthLoading(true);
+    setLoginError("");
+    try {
+      const { data: authData, error } = await signInAdmin(loginEmail.trim(), loginPassword);
+      if (error) throw error;
+      if (!authData.user || !(await isMessAdmin(authData.user.id))) {
+        await signOutAdmin();
+        throw new Error("This account is not authorized as a mess admin. Ask the project owner to grant admin access.");
+      }
+      setAdminUser(authData.user);
+      setAdminAllowed(true);
+      setShowLogin(false);
+      setLoginPassword("");
+      setLoginError("");
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : "Sign-in failed. Check your email and password.");
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      await signOutAdmin();
+    } finally {
+      setAdminUser(null);
+      setAdminAllowed(false);
+    }
   }
 
   const navItems: { id: TabKey; label: string; icon: typeof CalendarDays }[] = [
@@ -273,9 +488,9 @@ function App() {
             <ChevronDown size={14} />
           </label>
           {adminMode ? (
-            <button className="admin-toggle active" onClick={() => setAdminMode(false)}><ShieldCheck size={16} /> Exit admin</button>
+            <button className="admin-toggle active" onClick={() => void handleLogout()}><ShieldCheck size={16} /> Exit admin</button>
           ) : (
-            <button className="admin-toggle" onClick={() => setAdminMode(true)}><ShieldCheck size={16} /> Admin tools</button>
+            <button className="admin-toggle" onClick={() => { setShowLogin((value) => !value); setLoginError(""); }}><ShieldCheck size={16} /> Admin login</button>
           )}
         </div>
       </header>
@@ -306,12 +521,46 @@ function App() {
             <span className="date-text">{todayDate}</span>
           </div>
 
+          {!isSupabaseConfigured && (
+            <div className="backend-status warning">
+              <AlertCircle size={16} />
+              <span><strong>Preview mode:</strong> shared cloud data is not connected yet. Configure Supabase before inviting students.</span>
+            </div>
+          )}
+          {isSupabaseConfigured && (
+            <div className="backend-status connected">
+              <Check size={15} />
+              <span><strong>Live mess data connected</strong> · changes sync across students' devices</span>
+            </div>
+          )}
+          {cloudError && (
+            <div className="backend-status warning">
+              <AlertCircle size={16} /><span>{cloudError}</span>
+              <button onClick={() => setCloudError("")} aria-label="Dismiss error"><X size={14} /></button>
+            </div>
+          )}
           {adminMode && (
             <div className="admin-banner">
               <div className="admin-banner-icon"><ShieldCheck size={18} /></div>
-              <div><strong>Admin preview is on</strong><span>Changes are saved in this browser only. Secure sign-in and shared data will be connected in the backend phase.</span></div>
-              <button onClick={() => setAdminMode(false)} aria-label="Close admin preview"><X size={17} /></button>
+              <div><strong>Authorized mess admin</strong><span>Changes are saved to the shared hostel database and shown to students.</span></div>
+              <button onClick={() => void handleLogout()} aria-label="Sign out of admin"><X size={17} /></button>
             </div>
+          )}
+          {showLogin && !adminMode && (
+            <section className="login-panel">
+              <div className="login-copy"><span className="eyebrow">MESS MANAGEMENT</span><h3>Admin <em>sign in.</em></h3><p>Only accounts added to the mess admin list can publish updates.</p></div>
+              {isSupabaseConfigured ? (
+                <form onSubmit={(event) => void handleLogin(event)} className="login-form">
+                  <input type="email" value={loginEmail} onChange={(event) => setLoginEmail(event.target.value)} placeholder="Admin email" autoComplete="username" required />
+                  <input type="password" value={loginPassword} onChange={(event) => setLoginPassword(event.target.value)} placeholder="Password" autoComplete="current-password" required />
+                  <button className="primary-button" type="submit" disabled={authLoading}>{authLoading ? "Signing in…" : "Sign in"} <ArrowRight size={15} /></button>
+                  {loginError && <span className="login-error">{loginError}</span>}
+                </form>
+              ) : (
+                <div className="login-unavailable"><AlertCircle size={17} /><span>Admin sign-in will work after the Supabase project is connected and the first admin account is created.</span></div>
+              )}
+              <button className="login-close" onClick={() => setShowLogin(false)} aria-label="Close admin login"><X size={17} /></button>
+            </section>
           )}
 
           {tab === "today" && (
@@ -468,11 +717,11 @@ function App() {
                 </div>
               )}
               <div className="notice-list">
-                {activeHostel?.notices.length ? activeHostel.notices.map((notice, index) => (
-                  <article className="notice-card" key={`${notice}-${index}`}>
+                {activeHostel?.notices.length ? activeHostel.notices.map((notice) => (
+                  <article className="notice-card" key={notice.id}>
                     <div className="notice-icon"><Bell size={18} /></div>
-                    <div className="notice-copy"><span className="eyebrow">MESS ANNOUNCEMENT</span><p>{notice}</p><small>Posted by mess admin</small></div>
-                    {adminMode && <button className="remove-notice" onClick={() => updateActiveHostel((hostel) => ({ ...hostel, notices: hostel.notices.filter((_, itemIndex) => itemIndex !== index) }))} aria-label="Delete announcement"><X size={16} /></button>}
+                    <div className="notice-copy"><span className="eyebrow">MESS ANNOUNCEMENT</span><p>{notice.message}</p><small>Posted by mess admin</small></div>
+                    {adminMode && <button className="remove-notice" onClick={() => void removeNotice(notice)} aria-label="Delete announcement"><X size={16} /></button>}
                   </article>
                 )) : (
                   <div className="empty-state"><span className="empty-state-icon"><Bell size={23} /></span><h3>All quiet for now</h3><p>There are no announcements at the moment. Check back here for holiday notices, timing changes and special updates.</p></div>
