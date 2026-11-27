@@ -182,7 +182,7 @@ function App() {
         } else {
           const saved = await readSavedData();
           if (!cancelled && saved?.hostels?.length) {
-            const legacy = saved.hostels as unknown as Array<Hostel & { notices: Array<Notice | string> }>;
+            const legacy = saved.hostels as unknown as Array<Omit<Hostel, "notices"> & { notices: Array<Notice | string> }>;
             const normalized: AppData = {
               ...saved,
               hostels: legacy.map((hostel) => ({
@@ -244,13 +244,14 @@ function App() {
   }, [data, loaded]);
 
   useEffect(() => {
-    if (!supabase || !loaded) return;
+    const client = supabase;
+    if (!client || !loaded) return;
     const reload = () => {
       void loadCloudHostels()
         .then(applyCloudRows)
         .catch((error: unknown) => setCloudError(error instanceof Error ? error.message : "Live update failed."));
     };
-    const channel = supabase
+    const channel = client
       .channel("messmate-live-updates")
       .on("postgres_changes", { event: "*", schema: "public", table: "hostels" }, reload)
       .on("postgres_changes", { event: "*", schema: "public", table: "weekly_menus" }, reload)
@@ -258,7 +259,7 @@ function App() {
       .on("postgres_changes", { event: "*", schema: "public", table: "mess_timings" }, reload)
       .on("postgres_changes", { event: "*", schema: "public", table: "notices" }, reload)
       .subscribe();
-    return () => { void supabase.removeChannel(channel); };
+    return () => { void client.removeChannel(channel); };
   }, [loaded]);
 
   useEffect(() => {
