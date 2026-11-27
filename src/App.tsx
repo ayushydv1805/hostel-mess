@@ -511,7 +511,7 @@ function App() {
               <strong>Stay in the loop</strong>
               <p>Check here before heading to the mess. Timings and menus can change.</p>
             </div>
-            <div className="save-indicator"><span className={`save-dot ${saveState}`} />{saveState === "saving" ? "Saving changes…" : saveState === "error" ? "Local save unavailable" : "Saved on this device"}</div>
+            <div className="save-indicator"><span className={`save-dot ${saveState}`} />{saveState === "saving" ? (isSupabaseConfigured ? "Syncing changes…" : "Saving changes…") : saveState === "error" ? "Save unavailable" : (isSupabaseConfigured ? "Synced to all devices" : "Saved on this device")}</div>
           </div>
         </aside>
 
