@@ -46,6 +46,20 @@ The GitHub repository is connected to Vercel project `hostel-mess`. Pushes to `m
 
 Render is not needed for this architecture: the frontend is static on Vercel and Supabase provides the database, authentication, storage and realtime services.
 
+## Android and Windows apps
+
+MessMate is also packaged as:
+- **Android APK:** built with Capacitor and opens the production MessMate app.
+- **Windows installer:** built with Electron and opens the same production app in a desktop window.
+
+Both editions use the same online Supabase data as the website, so an internet connection is required for live menus, notices and admin updates.
+
+After the packaging workflow succeeds, download the latest builds here:
+- Android: https://github.com/ayushydv1805/hostel-mess/releases/latest/download/MessMate-Android.apk
+- Windows: https://github.com/ayushydv1805/hostel-mess/releases/latest/download/MessMate-Windows-Setup.exe
+
+Build workflow: `.github/workflows/package-apps.yml`. The Android build is a debug-signed APK for direct installation; Windows is an unsigned installer, so Windows SmartScreen may show its standard publisher warning.
+
 ## Data security
 
 All application tables have Row Level Security enabled. Students can read active hostels, menus, timings and active notices. Only signed-in users listed in `public.mess_admins` can create or edit mess data. Menu poster retrieval is public so students do not need an account to view the weekly image.
