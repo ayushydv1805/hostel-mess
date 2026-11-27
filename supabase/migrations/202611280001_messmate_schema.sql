@@ -195,7 +195,7 @@ values ('Main Hostel', 'main-hostel')
 on conflict (slug) do nothing;
 
 insert into public.mess_timings (hostel_id, schedule_type, meal_type, start_time, end_time)
-select h.id, values.schedule_type, values.meal_type, values.start_time::time, values.end_time::time
+select h.id, v.schedule_type, v.meal_type, v.start_time::time, v.end_time::time
 from public.hostels h
 cross join (values
   ('normal', 'breakfast', '07:30', '09:00'),
@@ -206,7 +206,7 @@ cross join (values
   ('holiday', 'lunch', '13:00', '14:30'),
   ('holiday', 'snacks', '17:00', '18:00'),
   ('holiday', 'dinner', '20:00', '21:30')
-) as values(schedule_type, meal_type, start_time, end_time)
+) as v(schedule_type, meal_type, start_time, end_time)
 where h.slug = 'main-hostel'
 on conflict (hostel_id, schedule_type, meal_type) do nothing;
 
@@ -226,3 +226,10 @@ begin
     end if;
   end loop;
 end $$;
+
+-- Explicit Data API grants. RLS below remains the row-level authorization layer.
+grant usage on schema public to anon, authenticated;
+grant select on public.hostels, public.weekly_menus, public.menu_items, public.mess_timings, public.notices to anon, authenticated;
+grant select on public.mess_admins to authenticated;
+grant insert, update, delete on public.hostels, public.weekly_menus, public.menu_items, public.mess_timings, public.notices to authenticated;
+grant insert, select, update, delete on storage.objects to authenticated;
